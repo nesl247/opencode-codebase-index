@@ -100,6 +100,36 @@ describe("call-graph", () => {
       expect(callNames).toContain("cleanup");
       expect(callNames).toContain("fetchData");
     });
+
+    it("should extract PHP function calls", () => {
+      const content = fs.readFileSync(path.join(fixturesDir, "php-calls.php"), "utf-8");
+      const calls = extractCalls(content, "php");
+
+      const callNames = calls.map((c) => c.calleeName);
+      // Direct function calls
+      expect(callNames).toContain("formatName");
+      expect(callNames).toContain("trim");
+
+      // Method calls
+      expect(callNames).toContain("render");
+      expect(callNames).toContain("authorize");
+      expect(callNames).toContain("checkPermission");
+
+      // Static method calls
+      expect(callNames).toContain("all");
+      expect(callNames).toContain("find");
+
+      // Constructor
+      const constructorCalls = calls.filter((c) => c.callType === "Constructor");
+      const constructorNames = constructorCalls.map((c) => c.calleeName);
+      expect(constructorNames).toContain("Response");
+
+      // Imports
+      const importCalls = calls.filter((c) => c.callType === "Import");
+      const importNames = importCalls.map((c) => c.calleeName);
+      expect(importNames).toContain("User");
+      expect(importNames).toContain("AuthService");
+    });
   });
 
   describe("call graph storage", () => {

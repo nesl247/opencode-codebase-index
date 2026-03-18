@@ -66,6 +66,42 @@ const add = (a, b) => a + b;
       expect(chunks.length).toBeGreaterThanOrEqual(1);
     });
 
+    it("should parse PHP classes and functions", () => {
+      const content = `<?php
+
+class UserController {
+    public function index(): Response {
+        return $this->render('users/index');
+    }
+
+    public function show(int $id): Response {
+        $user = User::find($id);
+        return $this->render('users/show', ['user' => $user]);
+    }
+}
+
+interface Renderable {
+    public function render(): string;
+}
+
+trait Cacheable {
+    public function getCacheKey(): string {
+        return static::class . ':' . $this->id;
+    }
+}
+
+function helper(string $name): string {
+    return "Hello, {$name}!";
+}
+`;
+      const chunks = parseFile("UserController.php", content);
+
+      expect(chunks.length).toBeGreaterThanOrEqual(3);
+      expect(chunks.some((c) => c.chunkType === "class_declaration")).toBe(true);
+      expect(chunks.some((c) => c.chunkType === "interface_declaration")).toBe(true);
+      expect(chunks.some((c) => c.chunkType === "function_definition")).toBe(true);
+    });
+
     it("should return empty array for unparseable content", () => {
       const chunks = parseFile("data.txt", "just plain text");
 

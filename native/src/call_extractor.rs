@@ -29,6 +29,7 @@ pub fn extract_calls(content: &str, language_name: &str) -> Result<Vec<CallSite>
         Language::Python => tree_sitter_python::LANGUAGE.into(),
         Language::Rust => tree_sitter_rust::LANGUAGE.into(),
         Language::Go => tree_sitter_go::LANGUAGE.into(),
+        Language::Php => tree_sitter_php::LANGUAGE_PHP.into(),
         _ => return Ok(vec![]),
     };
 
@@ -51,6 +52,7 @@ pub fn extract_calls(content: &str, language_name: &str) -> Result<Vec<CallSite>
         Language::Python => include_str!("../queries/python-calls.scm"),
         Language::Rust => include_str!("../queries/rust-calls.scm"),
         Language::Go => include_str!("../queries/go-calls.scm"),
+        Language::Php => include_str!("../queries/php-calls.scm"),
         _ => return Ok(vec![]),
     };
 
@@ -72,6 +74,7 @@ pub fn extract_calls(content: &str, language_name: &str) -> Result<Vec<CallSite>
         Language::Python => &["attribute"],
         Language::Rust => &["field_expression"],
         Language::Go => &["selector_expression"],
+        Language::Php => &["member_call_expression", "scoped_call_expression"],
         _ => &[],
     };
 
@@ -409,5 +412,105 @@ mod tests {
         let code = "<html><body>hello</body></html>";
         let calls = extract_calls(code, "html").unwrap();
         assert_eq!(calls.len(), 0);
+    }
+
+    #[test]
+    fn test_php_direct_calls() {
+        let code = "<?php\nfunction main() { foo(); bar(1, 2); }";
+        let calls = extract_calls(code, "php").unwrap();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.callee_name == "foo" && c.call_type == CallType::Call),
+            "Expected foo call, got: {:?}",
+            calls
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.callee_name == "bar" && c.call_type == CallType::Call),
+            "Expected bar call, got: {:?}",
+            calls
+        );
+    }
+
+    #[test]
+    fn test_php_method_calls() {
+        let code = "<?php\n$obj->method();\n$this->foo();";
+        let calls = extract_calls(code, "php").unwrap();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.callee_name == "method" && c.call_type == CallType::MethodCall),
+            "Expected method call, got: {:?}",
+            calls
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.callee_name == "foo" && c.call_type == CallType::MethodCall),
+            "Expected foo method call, got: {:?}",
+            calls
+        );
+    }
+
+    #[test]
+    fn test_php_static_calls() {
+        let code = "<?php\nUser::find(1);\nCache::get('key');";
+        let calls = extract_calls(code, "php").unwrap();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.callee_name == "find" && c.call_type == CallType::MethodCall),
+            "Expected find static call, got: {:?}",
+            calls
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.callee_name == "get" && c.call_type == CallType::MethodCall),
+            "Expected get static call, got: {:?}",
+            calls
+        );
+    }
+
+    #[test]
+    fn test_php_constructors() {
+        let code = "<?php\nnew Foo();\nnew Bar(1, 2);";
+        let calls = extract_calls(code, "php").unwrap();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.callee_name == "Foo" && c.call_type == CallType::Constructor),
+            "Expected Foo constructor, got: {:?}",
+            calls
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.callee_name == "Bar" && c.call_type == CallType::Constructor),
+            "Expected Bar constructor, got: {:?}",
+            calls
+        );
+    }
+
+    #[test]
+    fn test_php_imports() {
+        let code = "<?php\nuse App\\Models\\User;\nuse App\\Services\\AuthService;";
+        let calls = extract_calls(code, "php").unwrap();
+        let import_calls: Vec<_> = calls
+            .iter()
+            .filter(|c| c.call_type == CallType::Import)
+            .collect();
+        assert!(
+            import_calls.iter().any(|c| c.callee_name == "User"),
+            "Expected User import, got: {:?}",
+            import_calls
+        );
+        assert!(
+            import_calls.iter().any(|c| c.callee_name == "AuthService"),
+            "Expected AuthService import, got: {:?}",
+            import_calls
+        );
     }
 }

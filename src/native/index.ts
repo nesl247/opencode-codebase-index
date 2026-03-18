@@ -303,6 +303,7 @@ export function createEmbeddingText(chunk: CodeChunk, filePath: string): string 
     rust: "Rust",
     go: "Go",
     java: "Java",
+    php: "PHP",
   };
   
   const typeDescriptors: Record<string, string> = {
@@ -310,6 +311,7 @@ export function createEmbeddingText(chunk: CodeChunk, filePath: string): string 
     function: "function",
     arrow_function: "arrow function",
     method_definition: "method",
+    method_declaration: "method",
     class_declaration: "class",
     interface_declaration: "interface",
     type_alias_declaration: "type alias",
@@ -323,6 +325,8 @@ export function createEmbeddingText(chunk: CodeChunk, filePath: string): string 
     struct_item: "struct",
     enum_item: "enum",
     trait_item: "trait",
+    trait_declaration: "trait",
+    namespace_definition: "namespace",
   };
 
   const lang = langDescriptors[chunk.language] || chunk.language;
@@ -446,7 +450,11 @@ function extractFunctionSignature(content: string): string | null {
     /(?:pub\s+)?(?:async\s+)?fn\s+(\w+)\s*(?:<[^>]+>)?\s*\(([^)]*)\)\s*(?:->\s*([^{]+))?/,
   ];
   
-  for (const pattern of [...tsJsPatterns, ...pyPatterns, ...goPatterns, ...rustPatterns]) {
+  const phpPatterns = [
+    /(?:public|protected|private)?\s*(?:static\s+)?function\s+(\w+)\s*\(([^)]*)\)\s*(?::\s*([^{]+))?/,
+  ];
+  
+  for (const pattern of [...tsJsPatterns, ...pyPatterns, ...goPatterns, ...rustPatterns, ...phpPatterns]) {
     const match = content.match(pattern);
     if (match) {
       const funcName = match[1];

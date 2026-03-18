@@ -36,6 +36,7 @@ pub fn parse_file_internal(file_path: &str, content: &str) -> Result<Vec<CodeChu
         Language::Java => tree_sitter_java::LANGUAGE.into(),
         Language::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
         Language::Ruby => tree_sitter_ruby::LANGUAGE.into(),
+        Language::Php => tree_sitter_php::LANGUAGE_PHP.into(),
         Language::Bash => tree_sitter_bash::LANGUAGE.into(),
         Language::C => tree_sitter_c::LANGUAGE.into(),
         Language::Cpp => tree_sitter_cpp::LANGUAGE.into(),
@@ -207,6 +208,9 @@ fn is_comment_node(node_type: &str, language: &Language) -> bool {
         Language::Ruby => {
             matches!(node_type, "comment")
         }
+        Language::Php => {
+            matches!(node_type, "comment")
+        }
         Language::Bash => {
             matches!(node_type, "comment")
         }
@@ -295,6 +299,18 @@ fn is_semantic_node(node_type: &str, language: &Language) -> bool {
             matches!(
                 node_type,
                 "method" | "singleton_method" | "class" | "module"
+            )
+        }
+        Language::Php => {
+            matches!(
+                node_type,
+                "function_definition"
+                    | "method_declaration"
+                    | "class_declaration"
+                    | "interface_declaration"
+                    | "trait_declaration"
+                    | "enum_declaration"
+                    | "namespace_definition"
             )
         }
         Language::Bash => {
@@ -884,5 +900,55 @@ Please read CONTRIBUTING.md for details.
         // Should be block type since we use line-based chunking
         let has_block = chunks.iter().any(|c| c.chunk_type == "block");
         assert!(has_block, "Markdown should use block chunking");
+    }
+
+    #[test]
+    fn test_parse_php() {
+        let content = r#"<?php
+
+class UserController {
+    public function index(): Response {
+        return $this->render('users/index');
+    }
+
+    public function show(int $id): Response {
+        $user = User::find($id);
+        return $this->render('users/show', ['user' => $user]);
+    }
+}
+
+interface Renderable {
+    public function render(): string;
+}
+
+trait Cacheable {
+    public function getCacheKey(): string {
+        return static::class . ':' . $this->id;
+    }
+}
+
+enum Status: string {
+    case Active = 'active';
+    case Inactive = 'inactive';
+}
+
+function helper(string $name): string {
+    return "Hello, {$name}!";
+}
+"#;
+
+        let chunks = parse_file_internal("UserController.php", content).unwrap();
+        assert!(!chunks.is_empty(), "Should have chunks for PHP");
+
+        let has_class = chunks.iter().any(|c| c.chunk_type == "class_declaration");
+        assert!(has_class, "Should find class_declaration");
+
+        let has_interface = chunks
+            .iter()
+            .any(|c| c.chunk_type == "interface_declaration");
+        assert!(has_interface, "Should find interface_declaration");
+
+        let has_function = chunks.iter().any(|c| c.chunk_type == "function_definition");
+        assert!(has_function, "Should find function_definition");
     }
 }
