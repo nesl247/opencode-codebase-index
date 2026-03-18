@@ -1,5 +1,6 @@
 import { tool, type ToolDefinition } from "@opencode-ai/plugin";
 
+import * as path from "path";
 import { Indexer } from "../indexer/index.js";
 import { ParsedCodebaseIndexConfig } from "../config/schema.js";
 import { formatCostEstimate } from "../utils/cost.js";
@@ -18,31 +19,55 @@ import {
 
 const z = tool.schema;
 
-let sharedIndexer: Indexer | null = null;
+let baseDirectory: string = "";
+let sharedConfig: ParsedCodebaseIndexConfig | null = null;
+const indexerCache = new Map<string, Indexer>();
 
 export function initializeTools(projectRoot: string, config: ParsedCodebaseIndexConfig): void {
-  sharedIndexer = new Indexer(projectRoot, config);
+  baseDirectory = projectRoot;
+  sharedConfig = config;
+  // Create the default indexer for the base directory
+  indexerCache.set(projectRoot, new Indexer(projectRoot, config));
 }
 
-function getIndexer(): Indexer {
-  if (!sharedIndexer) {
+function resolveProjectRoot(project?: string): string {
+  if (!project) {
+    return baseDirectory;
+  }
+  // If absolute path, use as-is; otherwise resolve relative to base directory
+  return path.isAbsolute(project) ? project : path.resolve(baseDirectory, project);
+}
+
+function getIndexer(project?: string): Indexer {
+  if (!sharedConfig) {
     throw new Error("Codebase index tools not initialized. Plugin may not be loaded correctly.");
   }
-  return sharedIndexer;
+  const projectRoot = resolveProjectRoot(project);
+  let indexer = indexerCache.get(projectRoot);
+  if (!indexer) {
+    indexer = new Indexer(projectRoot, sharedConfig);
+    indexerCache.set(projectRoot, indexer);
+  }
+  return indexer;
 }
+
+const projectArg = z.string().optional().describe(
+  "Project directory name or path. Use when running OpenCode from a parent directory containing multiple repos (e.g., 'my-app'). Resolves relative to the working directory. Omit to use the current working directory."
+);
 
 export const codebase_peek: ToolDefinition = tool({
   description:
     "Quick lookup of code locations by meaning. Returns only metadata (file, line, name, type) WITHOUT code content. Use this first to find WHERE code is, then use Read tool to examine specific files. Saves tokens by not returning full code blocks. Best for: discovery, navigation, finding multiple related locations.",
   args: {
     query: z.string().describe("Natural language description of what code you're looking for."),
+    project: projectArg,
     limit: z.number().optional().default(10).describe("Maximum number of results to return"),
     fileType: z.string().optional().describe("Filter by file extension (e.g., 'ts', 'py', 'rs')"),
     directory: z.string().optional().describe("Filter by directory path (e.g., 'src/utils', 'lib')"),
     chunkType: z.enum(["function", "class", "method", "interface", "type", "enum", "struct", "impl", "trait", "module", "other"]).optional().describe("Filter by code chunk type"),
   },
   async execute(args) {
-    const indexer = getIndexer();
+    const indexer = getIndexer(args.project);
     const results = await indexer.search(args.query, args.limit ?? 10, {
       fileType: args.fileType,
       directory: args.directory,
@@ -58,12 +83,13 @@ export const index_codebase: ToolDefinition = tool({
   description:
     "Index the codebase for semantic search. Creates vector embeddings of code chunks. Incremental - only re-indexes changed files (~50ms when nothing changed). Run before first codebase_search.",
   args: {
+    project: projectArg,
     force: z.boolean().optional().default(false).describe("Force reindex even if already indexed"),
     estimateOnly: z.boolean().optional().default(false).describe("Only show cost estimate without indexing"),
     verbose: z.boolean().optional().default(false).describe("Show detailed info about skipped files and parsing failures"),
   },
   async execute(args, context) {
-    const indexer = getIndexer();
+    const indexer = getIndexer(args.project);
 
     if (args.estimateOnly) {
       const estimate = await indexer.estimateCost();
@@ -94,9 +120,11 @@ export const index_codebase: ToolDefinition = tool({
 export const index_status: ToolDefinition = tool({
   description:
     "Check the status of the codebase index. Shows whether the codebase is indexed, how many chunks are stored, and the embedding provider being used.",
-  args: {},
-  async execute() {
-    const indexer = getIndexer();
+  args: {
+    project: projectArg,
+  },
+  async execute(args) {
+    const indexer = getIndexer(args.project);
     const status = await indexer.getStatus();
     return formatStatus(status);
   },
@@ -105,9 +133,11 @@ export const index_status: ToolDefinition = tool({
 export const index_health_check: ToolDefinition = tool({
   description:
     "Check index health and remove stale entries from deleted files. Run this to clean up the index after files have been deleted.",
-  args: {},
-  async execute() {
-    const indexer = getIndexer();
+  args: {
+    project: projectArg,
+  },
+  async execute(args) {
+    const indexer = getIndexer(args.project);
     const result = await indexer.healthCheck();
 
     return formatHealthCheck(result);
@@ -117,9 +147,11 @@ export const index_health_check: ToolDefinition = tool({
 export const index_metrics: ToolDefinition = tool({
   description:
     "Get metrics and performance statistics for the codebase index. Shows indexing stats, search timings, cache hit rates, and API usage. Requires debug.enabled=true and debug.metrics=true in config.",
-  args: {},
-  async execute() {
-    const indexer = getIndexer();
+  args: {
+    project: projectArg,
+  },
+  async execute(args) {
+    const indexer = getIndexer(args.project);
     const logger = indexer.getLogger();
 
     if (!logger.isEnabled()) {
@@ -138,12 +170,13 @@ export const index_logs: ToolDefinition = tool({
   description:
     "Get recent debug logs from the codebase indexer. Shows timestamped log entries with level and category. Requires debug.enabled=true in config.",
   args: {
+    project: projectArg,
     limit: z.number().optional().default(20).describe("Maximum number of log entries to return"),
     category: z.enum(["search", "embedding", "cache", "gc", "branch", "general"]).optional().describe("Filter by log category"),
     level: z.enum(["error", "warn", "info", "debug"]).optional().describe("Filter by minimum log level"),
   },
   async execute(args) {
-    const indexer = getIndexer();
+    const indexer = getIndexer(args.project);
     const logger = indexer.getLogger();
 
     if (!logger.isEnabled()) {
@@ -168,6 +201,7 @@ export const find_similar: ToolDefinition = tool({
     "Find code similar to a given snippet. Use for duplicate detection, pattern discovery, or refactoring prep. Paste code and find semantically similar implementations elsewhere in the codebase.",
   args: {
     code: z.string().describe("The code snippet to find similar code for"),
+    project: projectArg,
     limit: z.number().optional().default(10).describe("Maximum number of results to return"),
     fileType: z.string().optional().describe("Filter by file extension (e.g., 'ts', 'py', 'rs')"),
     directory: z.string().optional().describe("Filter by directory path (e.g., 'src/utils', 'lib')"),
@@ -175,7 +209,7 @@ export const find_similar: ToolDefinition = tool({
     excludeFile: z.string().optional().describe("Exclude results from this file path (useful when searching for duplicates of code from a specific file)"),
   },
   async execute(args) {
-    const indexer = getIndexer();
+    const indexer = getIndexer(args.project);
     const results = await indexer.findSimilar(args.code, args.limit, {
       fileType: args.fileType,
       directory: args.directory,
@@ -196,6 +230,7 @@ export const codebase_search: ToolDefinition = tool({
     "Search codebase by MEANING, not keywords. Returns full code content. Use when you need to see actual implementation. For just finding WHERE code is (saves ~90% tokens), use codebase_peek instead. For known identifiers like 'validateToken', use grep - it's faster.",
   args: {
     query: z.string().describe("Natural language description of what code you're looking for. Describe behavior, not syntax."),
+    project: projectArg,
     limit: z.number().optional().default(5).describe("Maximum number of results to return"),
     fileType: z.string().optional().describe("Filter by file extension (e.g., 'ts', 'py', 'rs')"),
     directory: z.string().optional().describe("Filter by directory path (e.g., 'src/utils', 'lib')"),
@@ -203,7 +238,7 @@ export const codebase_search: ToolDefinition = tool({
     contextLines: z.number().optional().describe("Number of extra lines to include before/after each match (default: 0)"),
   },
   async execute(args) {
-    const indexer = getIndexer();
+    const indexer = getIndexer(args.project);
     const results = await indexer.search(args.query, args.limit ?? 5, {
       fileType: args.fileType,
       directory: args.directory,
@@ -224,11 +259,12 @@ export const call_graph: ToolDefinition = tool({
     "Query the call graph to find callers or callees of a function/method. Use to understand code flow and dependencies between functions.",
   args: {
     name: z.string().describe("Function or method name to query"),
+    project: projectArg,
     direction: z.enum(["callers", "callees"]).default("callers").describe("Direction: 'callers' finds who calls this function, 'callees' finds what this function calls"),
     symbolId: z.string().optional().describe("Symbol ID (required for 'callees' direction, returned by previous call_graph queries)"),
   },
   async execute(args) {
-    const indexer = getIndexer();
+    const indexer = getIndexer(args.project);
     if (args.direction === "callees") {
       if (!args.symbolId) {
         return "Error: 'symbolId' is required when direction is 'callees'. First use direction='callers' to find the symbol ID.";

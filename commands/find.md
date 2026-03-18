@@ -16,10 +16,12 @@ Parse optional parameters from input:
 - `limit=N` → limit semantic results
 - `type=X` or "functions"/"classes" → filter chunk type
 - `dir=X` → filter directory
+- `project=X` or "in project X" → set project (target a specific repo subdirectory)
 
 Examples:
 - `/find error handling middleware`
 - `/find payment validation type=function`
 - `/find user auth in src/services`
+- `/find error handling project=my-app`
 
-If no index exists, run `index_codebase` first.
+If no index exists, run `index_codebase` first (with the same project argument if specified).
